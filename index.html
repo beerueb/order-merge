@@ -131,6 +131,13 @@ footer{margin-top:28px;font-size:14px;color:var(--sub)}
 /* ===== 운영자 설정 ===== */
 const CONFIG = {
   FREE_LIMIT: 50,
+  // [문의 연결] 정상 결과 화면 맨 아래에 나오는 문의 문구의 링크입니다.
+  // TODO: 크몽 상품 심사가 끝나면 아래 두 줄만 바꾸세요. (webtool, webtool2 두 파일 모두)
+  //   INQUIRY_URL   → 크몽 상품 주소 (https://kmong.com/gig/상품번호)
+  //   INQUIRY_LABEL → '크몽에서 문의하기'
+  // INQUIRY_URL을 ''로 비우면 문구가 나오지 않습니다. 50건 초과 화면의 '블로그 보기'(blogLink)는 별개 링크입니다.
+  INQUIRY_URL: 'https://blog.naver.com/beerueb_lab',
+  INQUIRY_LABEL: '블로그에서 자세히 보기',
   // 사전 신청을 받을 메일 주소. 비어 있으면 '접수 준비 중' 안내가 나옵니다. (공개되는 주소이니 업무용을 권장)
   CONTACT_EMAIL: ''
 };
@@ -178,6 +185,9 @@ const fmt = n => n.toLocaleString('ko-KR');
 const norm = s => String(s).toLowerCase().replace(/[^0-9a-z가-힣]/g,'');
 
 /* ===== 파일 읽기 ===== */
+// ="123" 이나 '010... 처럼 엑셀이 텍스트로 지키려고 붙인 기호를 벗긴다. '24년 햅쌀 같은 상품명은 그대로 둔다
+const bare = s => s.replace(/^="([\s\S]*)"$/,'$1').replace(/^'(?=\+?\d[\w\s-]*$)/,'').trim();
+const isSci = s => /^\d(\.\d+)?e\+?\d+$/i.test(s); // 2.02612E+15 처럼 뒷자리가 사라진 번호
 function cellText(c){
   if (!c || c.t==='z' || c.t==='e' || c.v===undefined || c.v===null) return '';
   if (c.t==='n') {
@@ -186,7 +196,7 @@ function cellText(c){
     if (Number.isInteger(c.v)) return c.v.toFixed(0);
     return String(c.v);
   }
-  return String(c.v).replace(/\s*[\r\n]+\s*/g,' ').trim();
+  return bare(String(c.v).replace(/\s*[\r\n]+\s*/g,' ').trim());
 }
 function sheetRows(ws){
   const rows = [];
@@ -195,9 +205,22 @@ function sheetRows(ws){
     const t = cellText(ws[key]);
     if (!t) continue;
     const p = XLSX.utils.decode_cell(key);
-    const r = rows[p.r] || (rows[p.r] = {cells:[],bigNum:[]});
+    const r = rows[p.r] || (rows[p.r] = {cells:[],bigNum:[],from:[]});
     r.cells[p.c] = t;
     if (ws[key].t==='n' && Math.abs(ws[key].v) >= 1e15) r.bigNum[p.c] = true;
+  }
+  // 세로로 병합된 칸은 맨 위에만 값이 있어, 내용이 있는 아랫줄에 같은 값을 채운다.
+  // 가로로는 채우지 않는다 (제목이나 '합계' 글자가 받는 분 칸까지 번져 주문처럼 보인다)
+  for (const {s,e} of ws['!merges'] || []) {
+    const top = rows[s.r], t = top && top.cells[s.c];
+    if (!t) continue;
+    for (let i=s.r+1; i<=Math.min(e.r, rows.length-1); i++) {
+      const r = rows[i];
+      if (!r || r.cells[s.c]) continue;
+      r.cells[s.c] = t; r.from[s.c] = s.r; // from: 값을 가져온 줄
+      if (top.bigNum[s.c]) r.bigNum[s.c] = true;
+      ws[XLSX.utils.encode_cell({r:i,c:s.c})] = ws[XLSX.utils.encode_cell(s)];
+    }
   }
   return rows;
 }
@@ -311,11 +334,12 @@ function convert(files, dropDup){
     const st = {f, rows:0, qty:0, dup:0, dupQty:0, outRows:0, outQty:0, skipped:[]}, inFile = new Map();
     f.sheet.rows.forEach((r,i) => {
       if (i<=f.headerRow || !r) return;
-      const g = k => f.map[k]===undefined ? '' : (r.cells[f.map[k]]||'');
+      const g = k => f.map[k]===undefined || r.from[f.map[k]]<=f.headerRow ? '' : (r.cells[f.map[k]]||''); // 제목 줄에서 병합돼 내려온 글자는 값이 아니다
       const at = `${f.name} ${i+1}행`;
       // 받는 분, 전화, 주소가 모두 없으면 합계 줄 같은 '주문이 아닌 줄'
       if (!g('receiver') && !g('phone') && !g('address')) { st.skipped.push(i+1); return; }
-      const zip = fixZip(g('zip')), phone = fixPhone(g('phone')), phone2 = fixPhone(g('phone2')), qty = parseQty(g('qty'));
+      const zip = fixZip(g('zip')), phone = fixPhone(g('phone')), phone2 = fixPhone(g('phone2')),
+        qty = r.from[f.map.qty]===undefined ? parseQty(g('qty')) : null; // 병합된 수량은 줄마다 몇 개인지 알 수 없어 두 번 세지 않고 경고한다
       const o = {mall:f.mall, orderNo:g('orderNo'), receiver:g('receiver'), phone, phone2, zip,
         address:[g('address'),g('address2')].filter(Boolean).join(' '), product:g('product'), option:g('option'), qty, message:g('message'), at};
       o.item = [o.product, o.option!==o.product && o.option].filter(Boolean).join(' / ');
@@ -335,7 +359,7 @@ function convert(files, dropDup){
       if (!o.receiver || !o.phone || !o.address || !o.product) warn.empty.push(at);
       if (!/^(\d{5}|\d{3}-?\d{3})$/.test(zip)) warn.zip.push(at);
       if (/취소|반품|환불/.test(g('status'))) warn.cancel.push(at);
-      if (f.map.orderNo!==undefined && r.bigNum[f.map.orderNo]) warn.big.push(at);
+      if ((f.map.orderNo!==undefined && r.bigNum[f.map.orderNo]) || ['orderNo','phone','phone2'].some(k => isSci(g(k)))) warn.big.push(at);
       st.outRows++; st.outQty += qty||0;
       out.push(o);
     });
@@ -416,6 +440,13 @@ function fileCard(f){
           const v = Math.min(Math.max(1,Math.floor(+e.target.value)||1), f.sheet.rows.length); setHeader(f,v-1); f.open = true; render();
         }}), el('div',{class:'hint'},'제목 줄을 잘못 찾았을 때 바꾸세요'))))));
 }
+// 결과 화면 아래 문의 안내. 링크와 버튼 글자는 맨 위 CONFIG에서 바꾼다
+function inquiryBox(){
+  return el('div',{id:'inquiry',style:'margin-top:20px;padding-top:16px;border-top:1px solid var(--line)'},
+    el('h3',{},'매번 하는 이 작업, 우리 쇼핑몰 양식에 맞춰 자동화해 드려요'),
+    el('p',{class:'hint',style:'margin:4px 0 0'},'쇼핑몰마다 다른 주문 파일과 자주 쓰는 열 구성에 맞춰 전용 엑셀 도구를 만들어 드립니다. ',
+      el('a',{href:CONFIG.INQUIRY_URL,target:'_blank',rel:'noopener'},CONFIG.INQUIRY_LABEL)));
+}
 function renderResult(){
   const box = $('result'); current = null;
   if (!files.length) { box.replaceChildren(); return; }
@@ -455,7 +486,7 @@ function renderResult(){
   W(warn.qty,'수량을 읽지 못해 빈칸으로 둔 주문:');
   W(warn.empty,'받는 분, 전화번호, 주소, 상품명 중 빈칸이 있는 주문:');
   W(warn.zip,'우편번호가 없거나 자릿수가 이상한 주문:');
-  W(warn.big,'주문번호가 숫자로 저장돼 끝자리가 달라졌을 수 있는 주문:');
+  W(warn.big,'주문번호나 전화번호가 숫자로 바뀌어(예: 2.02612E+15) 뒷자리가 달라졌을 수 있어요. 쇼핑몰에서 다시 내려받아 엑셀로 저장하지 말고 그대로 올려 주세요:');
   const skipped = per.filter(p=>p.skipped.length);
   if (skipped.length) kids.push(el('p',{class:'hint',style:'margin-top:10px'},`받는 분, 전화번호, 주소가 모두 빈 줄은 합계 줄 등으로 보고 세지 않았어요: ${skipped.map(p=>`${p.f.name} ${list(p.skipped.map(n=>n+'행'))}`).join(' / ')}`));
 
@@ -466,6 +497,7 @@ function renderResult(){
   current = pass ? {bytes, name:fileName(carrier, chk.rows)} : null;
   kids.push(el('div',{style:'margin-top:16px'}, el('button',{class:'main big',id:'download',disabled:!pass,onclick:download},`송장 엑셀 내려받기 (${chk.rows}건)`)));
   kids.push(el('p',{class:'hint',id:'splitLink',style:'margin-top:10px'},'송장을 뽑고 나면, 쇼핑몰별 발송처리 파일은 송장나누기로 나눌 수 있어요. ', el('a',{href:'https://beerueb.github.io/invoice-split/',target:'_blank',rel:'noopener'},'송장나누기 열기')));
+  if (pass && CONFIG.INQUIRY_URL) kids.push(inquiryBox());
   box.replaceChildren(...kids);
 }
 function fileName(c, n){
