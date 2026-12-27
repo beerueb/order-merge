@@ -9,6 +9,7 @@
 <meta name="description" content="스마트스토어와 쿠팡 주문 엑셀을 합쳐 택배 송장 등록용 엑셀로 바꿔 드립니다. 파일은 내 컴퓨터 안에서만 처리됩니다.">
 <style>
 :root{--ink:#1c2430;--sub:#566173;--line:#d5dbe3;--bg:#f3f5f7;--card:#fff;--main:#1557b0;--main-d:#0f4389;--ok:#17693a;--ok-bg:#e8f5ec;--warn:#7a4b00;--warn-bg:#fff4d9;--bad:#a8231c;--bad-bg:#fdeceb}
+a{color:var(--main)}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","Noto Sans CJK KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
@@ -429,7 +430,8 @@ function renderResult(){
   if (!out.length) { box.replaceChildren(el('div',{class:'msg bad'},'주문 줄을 찾지 못했어요. 1번에서 열 제목 줄 번호와 열 연결을 확인해 주세요.')); return; }
   if (out.length>CONFIG.FREE_LIMIT) {
     box.replaceChildren(el('div',{class:'msg bad',id:'limitMsg'}, el('b',{},`지금 ${fmt(out.length)}건이에요. 무료로는 한 번에 ${CONFIG.FREE_LIMIT}건까지 합칠 수 있어요.`),
-      el('br'),`일부만 합치면 빠진 주문이 생길 수 있어 파일을 만들지 않았습니다. 쇼핑몰에서 주문을 ${CONFIG.FREE_LIMIT}건 이하로 나눠 내려받거나, 위에서 파일을 몇 개 뺀 뒤 나눠서 진행해 주세요.`), dupBox||'');
+      el('br'),`일부만 합치면 빠진 주문이 생길 수 있어 파일을 만들지 않았습니다. 쇼핑몰에서 주문을 ${CONFIG.FREE_LIMIT}건 이하로 나눠 내려받거나, 위에서 파일을 몇 개 뺀 뒤 나눠서 진행해 주세요.`),
+      el('p',{class:'hint',id:'blogLink',style:'margin-top:10px'},'매번 나눠 돌리는 게 번거로우면, 주문 파일 양식에 맞춰 한 번에 처리되는 도구로 만들어 드릴 수도 있어요. 자세한 건 블로그에 정리해 뒀어요. ', el('a',{href:'https://blog.naver.com/beerueb_lab',target:'_blank',rel:'noopener'},'블로그 보기')), dupBox||'');
     return;
   }
   const carrier = $('carrier').value, sender = {sName:$('sName').value.trim(), sPhone:$('sPhone').value.trim(), sAddr:$('sAddr').value.trim()};
@@ -463,6 +465,7 @@ function renderResult(){
     el('tbody',{}, out.map(o => el('tr',{}, cols.map(([,k]) => el('td',{class:k==='qty'?'n':''}, String((k in sender ? sender[k] : o[k]) ?? '')))))))));
   current = pass ? {bytes, name:fileName(carrier, chk.rows)} : null;
   kids.push(el('div',{style:'margin-top:16px'}, el('button',{class:'main big',id:'download',disabled:!pass,onclick:download},`송장 엑셀 내려받기 (${chk.rows}건)`)));
+  kids.push(el('p',{class:'hint',id:'splitLink',style:'margin-top:10px'},'송장을 뽑고 나면, 쇼핑몰별 발송처리 파일은 송장나누기로 나눌 수 있어요. ', el('a',{href:'https://beerueb.github.io/invoice-split/',target:'_blank',rel:'noopener'},'송장나누기 열기')));
   box.replaceChildren(...kids);
 }
 function fileName(c, n){
