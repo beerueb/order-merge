@@ -336,9 +336,9 @@ function parseQty(s){
 
 /* ===== 병합 ===== */
 function convert(files, dropDup){
-  const out = [], per = [], warn = {qty:[],empty:[],zip:[],cancel:[],big:[]}, dups = [], seen = new Map();
+  const out = [], per = [], warn = {qty:[],empty:[],zip:[],cancel:[],big:[],changed:[]}, dups = [], seen = new Map(), priorOrders = [];
   let restored = 0;
-  for (const f of files) {
+  files.forEach((f,fileIdx) => {
     const st = {f, rows:0, qty:0, dup:0, dupQty:0, outRows:0, outQty:0, skipped:[]}, inFile = new Map();
     f.sheet.rows.forEach((r,i) => {
       if (i<=f.headerRow || !r) return;
@@ -352,6 +352,23 @@ function convert(files, dropDup){
         address:[g('address'),g('address2')].filter(Boolean).join(' '), product:g('product'), option:g('option'), qty, message:g('message'), at};
       o.item = [o.product, o.option!==o.product && o.option].filter(Boolean).join(' / ');
       st.rows++; st.qty += qty||0;
+      o.status = g('status');
+      if (o.orderNo) {
+        // 다른 파일에 같은 주문번호·상품이 있는데 주소·연락처·수량·상태가 다르면 경고 (배송지 변경·뒤늦은 취소)
+        const prior = priorOrders.find(x => !x.matched && x.fileIdx<fileIdx && x.mall===o.mall && x.orderNo===o.orderNo && x.product===o.product && x.option===o.option);
+        if (prior) {
+          prior.matched = true;
+          const diffs = [];
+          if (prior.address!==o.address) diffs.push('주소');
+          if (prior.receiver!==o.receiver) diffs.push('받는 분');
+          if (prior.phone!==o.phone) diffs.push('전화번호');
+          if (prior.qty!==o.qty) diffs.push('수량');
+          if (diffs.length) warn.changed.push(`${prior.at} ↔ ${at} (${diffs.join('·')} 다름)`);
+          const wasCancel = /취소|반품|환불/.test(prior.status), isCancel = /취소|반품|환불/.test(o.status);
+          if (wasCancel!==isCancel) warn.cancel.push(`${at} (다른 파일 ${prior.at}과 상태가 달라요: '${prior.status||'상태 없음'}' → '${o.status||'상태 없음'}')`);
+        }
+        priorOrders.push({...o, fileIdx, matched:false});
+      }
       if (o.orderNo) {
         const key = JSON.stringify([o.mall,o.orderNo,o.receiver,o.phone,o.address,o.product,o.option,o.qty]);
         const n = (inFile.get(key)||0)+1; inFile.set(key,n);
@@ -373,7 +390,7 @@ function convert(files, dropDup){
     });
     inFile.forEach((n,k) => seen.set(k, Math.max(n, seen.get(k)||0)));
     per.push(st);
-  }
+  });
   return {out, per, warn, dups, restored};
 }
 function buildBook(rows, carrier, sender){
@@ -490,6 +507,7 @@ function renderResult(){
   if (res.restored) kids.push(el('div',{class:'msg ok'},`우편번호·전화번호에서 사라진 앞자리 0을 ${res.restored}곳 되살렸어요.`));
   if (dupBox) kids.push(dupBox);
   const W = (a,t) => a.length && kids.push(el('div',{class:'msg warn'}, el('b',{},`${t} ${a.length}건`), ` - ${list(a)}`));
+  W(warn.changed,'같은 주문번호인데 파일마다 내용이 달라요. 배송지가 바뀐 주문이면 옛 주소로도 나갈 수 있으니, 어느 쪽이 맞는지 확인하고 틀린 쪽을 원본에서 지우고 다시 올려 주세요:');
   W(warn.cancel,'취소·반품으로 보이는 주문이 들어 있어요. 보내지 않을 주문이면 원본에서 지우고 다시 올려 주세요:');
   W(warn.qty,'수량을 읽지 못해 빈칸으로 둔 주문:');
   W(warn.empty,'받는 분, 전화번호, 주소, 상품명 중 빈칸이 있는 주문:');
