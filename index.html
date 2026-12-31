@@ -191,7 +191,7 @@ function el(tag, attrs, ...kids){
   return e;
 }
 const fmt = n => n.toLocaleString('ko-KR');
-const norm = s => String(s).toLowerCase().replace(/[^0-9a-z가-힣]/g,'');
+const norm = s => String(s).normalize('NFC').toLowerCase().replace(/[^0-9a-z가-힣]/g,'');
 
 /* ===== 파일 읽기 ===== */
 // ="123" 이나 '010... 처럼 엑셀이 텍스트로 지키려고 붙인 기호를 벗긴다. '24년 햅쌀 같은 상품명은 그대로 둔다
@@ -205,7 +205,7 @@ function cellText(c){
     if (Number.isInteger(c.v)) return c.v.toFixed(0);
     return String(c.v);
   }
-  return bare(String(c.v).replace(/\s*[\r\n]+\s*/g,' ').trim());
+  return bare(String(c.v).normalize('NFC').replace(/\s*[\r\n]+\s*/g,' ').trim());
 }
 function sheetRows(ws){
   const rows = [];
@@ -347,6 +347,8 @@ function convert(files, dropDup){
       const at = `${f.name} ${i+1}행`;
       // 받는 분, 전화, 주소가 모두 없으면 합계 줄 같은 '주문이 아닌 줄'
       if (!g('receiver') && !g('phone') && !g('address')) { st.skipped.push(i+1); return; }
+      // 합계 줄·반복 제목 줄은 주문이 아니다 (받는 분 칸에 '합계'나 제목 글자가 적힌 줄)
+      if (/^(합계|총계|소계|total)$/i.test(g('receiver').trim()) || (f.map.receiver!==undefined && g('receiver') && g('receiver')===f.headers[f.map.receiver])) { st.skipped.push(i+1); return; }
       const zip = fixZip(g('zip')), phone = fixPhone(g('phone')), phone2 = fixPhone(g('phone2')),
         qty = r.from[f.map.qty]===undefined ? parseQty(g('qty')) : null; // 병합된 수량은 줄마다 몇 개인지 알 수 없어 두 번 세지 않고 경고한다
       const o = {mall:f.mall, orderNo:g('orderNo'), receiver:g('receiver'), phone, phone2, zip,
